@@ -46,6 +46,7 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
+    Assistant,
     Server,
     OpcUa,
     General,
@@ -55,6 +56,8 @@ enum Section {
 }
 
 pub struct ConfigApp {
+    assistant: crate::assistant::Assistant,
+    tray: Option<svc_host::tray::Tray>,
     path: Option<PathBuf>,
     cfg: ConfigV1,
     dirty: bool,
@@ -171,6 +174,8 @@ impl ConfigApp {
     }
     fn empty(logs: LogBuffer) -> Self {
         Self {
+            assistant: Default::default(),
+            tray: None,
             path: None,
             cfg: template_config(),
             dirty: false,
@@ -204,6 +209,8 @@ impl ConfigApp {
                 let path = std::fs::canonicalize(path)
                     .unwrap_or_else(|_| svc_host::mcp::default_config_path());
                 self.cfg = cfg;
+                self.assistant.bind(Some(path.clone()));
+                self.tray = None;
                 self.path = Some(path.clone());
                 self.disk_snapshot = Some(bytes);
                 self.dirty = false;
@@ -285,6 +292,19 @@ impl eframe::App for ConfigApp {
             });
         }
         self.sync_external();
+        if self.server.is_running() && self.server.owns_controller() {
+            if self.tray.is_none() {
+                if let Some(path) = &self.path {
+                    self.tray = Some(svc_host::tray::Tray::new(path.clone()));
+                }
+            }
+        } else {
+            self.tray = None;
+        }
+        if self.tray.as_ref().is_some_and(|t| t.stop_requested()) {
+            self.server.stop();
+            self.tray = None;
+        }
 
         // Наполняем историю значений для открытых графиков (только по тем
         // тегам, чьё окно открыто — это ограничивает объём даже на больших
@@ -321,7 +341,6 @@ impl ConfigApp {
             } else {
                 self.cfg = cfg;
                 self.disk_snapshot = Some(bytes);
-                self.section = Section::Server;
                 self.selected_register = None;
                 self.status = "Редактор обновлён из изменённого файла конфигурации".into();
             }
@@ -392,6 +411,8 @@ impl ConfigApp {
                 self.status = format!("Сохранено в {}", path.display());
                 let path = std::fs::canonicalize(&path).unwrap_or(path);
                 let changed_path = self.path.as_ref() != Some(&path);
+                self.assistant.bind(Some(path.clone()));
+                self.tray = None;
                 self.path = Some(path.clone());
                 self.dirty = false;
                 self.disk_snapshot = std::fs::read(self.path.as_ref().unwrap()).ok();
@@ -474,6 +495,14 @@ impl ConfigApp {
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.heading("Разделы");
+                    item(
+                        ui,
+                        current,
+                        &mut clicked,
+                        "Локальный помощник".into(),
+                        Section::Assistant,
+                        0.0,
+                    );
                     let srv = if self.server.is_running() {
                         "● Сервер"
                     } else {
@@ -605,7 +634,12 @@ impl ConfigApp {
 
     fn central(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
+            if self.section == Section::Assistant {
+                self.assistant.ui(ui, self.path.clone(), self.dirty);
+                return;
+            }
             egui::ScrollArea::vertical().show(ui, |ui| match self.section {
+                Section::Assistant => self.assistant.ui(ui, self.path.clone(), self.dirty),
                 Section::Server => self.ui_server(ui),
                 Section::OpcUa => self.ui_opcua(ui),
                 Section::General => self.ui_general(ui),

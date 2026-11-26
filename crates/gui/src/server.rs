@@ -497,6 +497,9 @@ impl EmbeddedServer {
     }
 
     /// Остановить стек (в фоне, через свой рантайм).
+    pub fn owns_controller(&self) -> bool {
+        matches!(&self.state, ServerState::Running { stack, .. } if matches!(&**stack, GuiStack::Managed(_) | GuiStack::Local(_)))
+    }
     pub fn stop(&mut self) {
         let (stack, since) = match std::mem::replace(&mut self.state, ServerState::Stopping) {
             ServerState::Running { stack, since } => (stack, since),

@@ -17,6 +17,12 @@ if (-not $isAdmin) {
 }
 
 $serverExe = Join-Path $InstallDir 'opc-modbus-server.exe'
+$trayExecutable = Join-Path $InstallDir 'opc-modbus-config.exe'
+Get-CimInstance Win32_Process -Filter "Name='opc-modbus-config.exe'" -ErrorAction SilentlyContinue | Where-Object {
+    $_.ExecutablePath -eq $trayExecutable -and $_.CommandLine -match '(?:^|\s)--tray(?:\s|$)'
+} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+$trayShortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Startup\OPC Modbus Server Tray.lnk'
+Remove-Item -LiteralPath $trayShortcut -Force -ErrorAction SilentlyContinue
 if (Test-Path $serverExe) {
     Write-Host "Останов и удаление службы..."
     & sc.exe stop opc-modbus-server | Out-Null

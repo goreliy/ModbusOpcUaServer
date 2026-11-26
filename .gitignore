@@ -39,3 +39,6 @@
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Local model preferences and user ratings (no chat contents).
+*.assistant.json

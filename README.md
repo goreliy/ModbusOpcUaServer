@@ -183,3 +183,7 @@ cargo test --workspace              # ~155 тестов
 
 Windows 10/11 / Windows Server и любой Linux с systemd (включая Astra Linux).
 Дорожная карта и статус фаз — [PLAN.md](PLAN.md), детали реализации — `docs/`.
+
+## Локальный помощник
+
+Чат с локальными моделями, скачивание, оценки и управление из трея: [инструкция](docs/LOCAL_ASSISTANT.md).

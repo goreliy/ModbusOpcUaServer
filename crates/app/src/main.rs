@@ -104,6 +104,7 @@ fn main() {
             }
         },
         Command::McpHost { config } => {
+            let tray = svc_host::tray::Tray::new(config.clone());
             let logging = gateway_config::load(&config)
                 .ok()
                 .and_then(|cfg| diag_log::init(&cfg.logging).ok());
@@ -113,10 +114,11 @@ fn main() {
                 .expect("MCP host runtime");
             // Detached Windows hosts have no console; Ctrl+C registration can
             // fail immediately. Their lifecycle is controlled by MCP shutdown.
-            let result = rt.block_on(svc_host::mcp::run_controller(
-                config,
-                std::future::pending(),
-            ));
+            let result = rt.block_on(svc_host::mcp::run_controller(config, async {
+                while !tray.stop_requested() {
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                }
+            }));
             drop(logging);
             match result {
                 Ok(()) => 0,
@@ -243,12 +245,18 @@ fn run_console(path: &PathBuf) -> i32 {
             return 3;
         }
     };
+    let tray = svc_host::tray::Tray::new(path.clone());
     let exit = runtime.block_on(svc_host::mcp::run_managed(path.clone(), async {
-        if let Err(e) = tokio::signal::ctrl_c().await {
-            tracing::error!(error = %e, "failed to listen for Ctrl+C");
-            std::future::pending::<()>().await;
+        tokio::select! {
+            _ = async {
+                if tokio::signal::ctrl_c().await.is_err() { std::future::pending::<()>().await; }
+            } => {},
+            _ = async {
+                while !tray.stop_requested() {
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                }
+            } => {},
         }
-        tracing::info!("Ctrl+C received");
     }));
     let _ = log_setup; // keep the writer alive to the very end
     match exit {

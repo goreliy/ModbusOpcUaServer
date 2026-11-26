@@ -60,7 +60,12 @@ $priorService = if ($existingService) { Get-CimInstance -ClassName Win32_Service
 $priorServicePath = if ($priorService) { $priorService.PathName } else { $null }
 $wasRunning = $existingService -and $existingService.Status -ne [ServiceProcess.ServiceControllerStatus]::Stopped
 $registrationAttempted = $false
+$trayExecutable = Join-Path $InstallDir 'opc-modbus-config.exe'
+$trayMonitors = @(Get-CimInstance Win32_Process -Filter "Name='opc-modbus-config.exe'" -ErrorAction SilentlyContinue | Where-Object {
+    $_.ExecutablePath -eq $trayExecutable -and $_.CommandLine -match '(?:^|\s)--tray(?:\s|$)'
+})
 try {
+    foreach ($monitor in $trayMonitors) { Stop-Process -Id $monitor.ProcessId -Force -ErrorAction Stop }
     if ($existingService) {
         Write-Host 'Остановка службы перед обновлением файлов...'
         if ($existingService.Status -ne [ServiceProcess.ServiceControllerStatus]::Stopped) {
@@ -75,6 +80,9 @@ try {
     if (Test-Path -LiteralPath (Join-Path $src 'docs\MCP.md')) {
         New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'docs') | Out-Null
         Copy-Item -LiteralPath (Join-Path $src 'docs\MCP.md') -Destination (Join-Path $InstallDir 'docs\MCP.md') -Force
+        if (Test-Path -LiteralPath (Join-Path $src 'docs\LOCAL_ASSISTANT.md')) {
+            Copy-Item -LiteralPath (Join-Path $src 'docs\LOCAL_ASSISTANT.md') -Destination (Join-Path $InstallDir 'docs\LOCAL_ASSISTANT.md') -Force
+        }
     }
 
     # Never replace a pre-existing equipment configuration.
@@ -109,6 +117,15 @@ try {
     $sc.WorkingDirectory = $InstallDir
     $sc.Description = 'Конфигуратор OPC Modbus Server'
     $sc.Save()
+
+    # The service runs in session 0; this companion owns the operator's tray.
+    $startupDir = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Startup'
+    New-Item -ItemType Directory -Force -Path $startupDir | Out-Null
+    $trayShortcut = $wsh.CreateShortcut((Join-Path $startupDir 'OPC Modbus Server Tray.lnk'))
+    $trayShortcut.TargetPath = $trayExecutable
+    $trayShortcut.Arguments = '--tray --config "' + $cfgPath + '"'
+    $trayShortcut.WorkingDirectory = $InstallDir
+    $trayShortcut.Save()
 
     Copy-Item -LiteralPath (Join-Path $src 'uninstall.ps1') -Destination $InstallDir -Force -ErrorAction SilentlyContinue
     $buildInfoText = & $serverExe build-info
@@ -151,11 +168,16 @@ try {
     foreach ($update in $binaryUpdates) {
         Remove-Item -LiteralPath $update.Stage, $update.Backup -Force -ErrorAction SilentlyContinue
     }
+    if ($trayMonitors.Count -gt 0) {
+        Start-Process -FilePath $trayExecutable -ArgumentList ('--tray --config "' + $cfgPath + '"') -WindowStyle Hidden -ErrorAction SilentlyContinue
+    }
     throw "Установка не завершена. Предыдущие бинарники и команда службы восстановлены; рабочий конфиг сохранён. Ошибка: $installError"
 }
 foreach ($update in $binaryUpdates) {
     Remove-Item -LiteralPath $update.Stage, $update.Backup -Force -ErrorAction SilentlyContinue
 }
+
+Start-Process -FilePath $trayExecutable -ArgumentList ('--tray --config "' + $cfgPath + '"') -WindowStyle Hidden
 
 Write-Host ""
 Write-Host "Готово. Служба 'opc-modbus-server' установлена (автозапуск)."

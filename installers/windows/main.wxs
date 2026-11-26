@@ -68,6 +68,16 @@
                          Name="installed" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Directory>
+      <Directory Id="StartupFolder">
+        <Component Id="TrayStartup" Guid="e136cc7a-14a3-4fd3-a031-99c54971994b">
+          <Shortcut Id="TrayShortcut" Name="OPC Modbus Server Tray"
+                    Target="[INSTALLFOLDER]opc-modbus-config.exe"
+                    Arguments="--tray --config &quot;[CommonAppDataFolder]OPC Modbus Server\config.json&quot;"
+                    WorkingDirectory="INSTALLFOLDER" />
+          <RegistryValue Root="HKLM" Key="Software\OPC Modbus Server"
+                         Name="tray" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
     </Directory>
 
     <Feature Id="Main" Title="OPC Modbus Server" Level="1">
@@ -75,6 +85,7 @@
       <ComponentRef Id="ConfigExe" />
       <ComponentRef Id="DefaultConfig" />
       <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="TrayStartup" />
     </Feature>
   </Product>
 </Wix>

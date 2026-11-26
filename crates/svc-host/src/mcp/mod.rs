@@ -11,6 +11,8 @@ mod discovery;
 mod protocol;
 mod sessions;
 mod tools;
+pub use tools::definitions as tool_definitions;
+pub use tools::examples as configuration_examples;
 mod transport;
 pub use sessions::McpClientView;
 

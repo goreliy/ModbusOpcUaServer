@@ -113,6 +113,7 @@ try {
     Copy-Item -LiteralPath $manifestPath -Destination $workDir -Force
     New-Item -ItemType Directory -Force -Path (Join-Path $workDir 'docs') | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'docs\MCP.md') -Destination (Join-Path $workDir 'docs\MCP.md') -Force
+    Copy-Item -LiteralPath (Join-Path $repo 'docs\LOCAL_ASSISTANT.md') -Destination (Join-Path $workDir 'docs\LOCAL_ASSISTANT.md') -Force
 
     # The payload ZIP is an implementation detail contained inside the installer.
     Remove-Item -LiteralPath (Join-Path $outputDir "OPC-Modbus-Server-$Version-win64.zip") -Force -ErrorAction SilentlyContinue
