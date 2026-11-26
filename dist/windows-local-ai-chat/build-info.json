@@ -1,0 +1,24 @@
+﻿{
+    "mcp_documentation":  "docs/MCP.md",
+    "package_version":  "0.1.0-full",
+    "server":  {
+                   "arch":  "x86_64",
+                   "debug_assertions":  false,
+                   "os":  "windows",
+                   "runtime_limit_seconds":  null,
+                   "trial":  false,
+                   "version":  "0.1.0"
+               },
+    "configurator":  {
+                         "arch":  "x86_64",
+                         "debug_assertions":  false,
+                         "os":  "windows",
+                         "runtime_limit_seconds":  null,
+                         "trial":  false,
+                         "version":  "0.1.0"
+                     },
+    "sha256":  {
+                   "server":  "BAC8C72D0847B0274ECCD642917AD20F44D10C224ECE11BB000B91D9116EEF16",
+                   "configurator":  "3227051F1E9256C18FEFFB78FDB6794D1135D93516FF88A274E154F975BC73A8"
+               }
+}

@@ -156,3 +156,227 @@ fn changing_config_cancels_pending_actions_and_history() {
     assert!(rx.recv().is_err());
     assert_eq!(assistant.messages.len(), 1);
 }
+
+#[test]
+#[ignore = "requires a running local Ollama with qwen3:8b"]
+fn live_model_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let config = json!({"schema_version":"1","gateway":{"instance_name":"AI diagnostic test","data_dir":dir.path().join("data")},"mcp":{"port":0},"opcua":{"enabled":false},"poll_groups":[],"channels":[]});
+    std::fs::write(&path, config.to_string()).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let owner = runtime
+        .block_on(svc_host::mcp::Controller::new(&path))
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let target = path.clone();
+    let worker = thread::spawn(move || {
+        chat_with_mode(
+            "http://127.0.0.1:11434".into(),
+            "qwen3:8b".into(),
+            vec![
+                json!({"role":"system","content":""}),
+                json!({"role":"user","content":"Show the configured channels and errors. Use tools to check facts."}),
+            ],
+            target,
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            false,
+        )
+    });
+    let mut tool_called = false;
+    let started = Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(1210)).unwrap() {
+            Event::Text(text) => {
+                if text.starts_with("MCP") {
+                    tool_called = true;
+                }
+                println!("{}", text);
+            }
+            Event::Approval(..) => panic!("diagnostics requested mutation"),
+            Event::Done(_, stats) => {
+                println!("{stats}");
+                break;
+            }
+            Event::Error(error) => panic!("{error}"),
+            _ => {}
+        }
+    }
+    worker.join().unwrap().unwrap();
+    assert!(tool_called, "model did not use diagnostics");
+    let after: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after, config);
+    assert!(!owner.view().running);
+    runtime.block_on(owner.shutdown());
+    println!(
+        "Live model + MCP verified in {:.1}s",
+        started.elapsed().as_secs_f64()
+    );
+}
+
+#[test]
+fn cancelling_waiting_model_request_returns_promptly() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let config = json!({"schema_version":"1","gateway":{"data_dir":dir.path().join("data")},"mcp":{"port":0},"opcua":{"enabled":false},"poll_groups":[],"channels":[]});
+    std::fs::write(&path, config.to_string()).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let owner = runtime
+        .block_on(svc_host::mcp::Controller::new(&path))
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let (accepted_tx, accepted_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut buffer = [0; 8192];
+        socket.read(&mut buffer).unwrap();
+        accepted_tx.send(()).unwrap();
+        loop {
+            match socket.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                _ => {}
+            }
+        }
+    });
+    let flag = Arc::new(AtomicBool::new(false));
+    let cancel = flag.clone();
+    let (tx, _rx) = mpsc::channel();
+    let (result_tx, result_rx) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        result_tx
+            .send(chat_with_mode(
+                endpoint,
+                "test".into(),
+                vec![json!({"role":"system","content":""})],
+                path,
+                tx,
+                cancel,
+                false,
+            ))
+            .unwrap();
+    });
+    accepted_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let started = Instant::now();
+    flag.store(true, Ordering::Relaxed);
+    assert!(result_rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap()
+        .is_err());
+    assert!(started.elapsed() < Duration::from_secs(2));
+    worker.join().unwrap();
+    server.join().unwrap();
+    runtime.block_on(owner.shutdown());
+}
+
+fn chat_frame(
+    app: &mut Assistant,
+    ctx: &egui::Context,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        events,
+        ..Default::default()
+    };
+    ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.ui(ui, None, false));
+    })
+}
+#[test]
+fn chat_keeps_composer_in_view_and_scrolls_long_replies() {
+    for size in [egui::vec2(680.0, 480.0), egui::vec2(1200.0, 800.0)] {
+        let ctx = egui::Context::default();
+        let mut app = Assistant::default();
+        app.transcript.push(("User".into(), "Show channels".into()));
+        app.transcript
+            .push(("Assistant".into(), "Visible answer line\n".repeat(400)));
+        for _ in 0..3 {
+            let _ = chat_frame(&mut app, &ctx, size, vec![]);
+        }
+        let (composer, chat, content) = app.last_layout.unwrap();
+        assert!(
+            composer.bottom() <= size.y + 0.1,
+            "composer escaped {composer:?}"
+        );
+        assert!(
+            chat.bottom() <= composer.top() + 0.1,
+            "chat overlaps input: {chat:?} {composer:?}"
+        );
+        assert!(chat.height() > 100.0, "chat collapsed {chat:?}");
+        assert!(content.y > chat.height(), "long answer did not overflow");
+        let before = app.last_scroll_offset;
+        assert!(
+            before > 0.0,
+            "chat should initially follow the latest message"
+        );
+        let point = chat.center();
+        let _ = chat_frame(
+            &mut app,
+            &ctx,
+            size,
+            vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, 300.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let (after_composer, after_chat, _) = app.last_layout.unwrap();
+        assert_eq!(composer, after_composer);
+        assert_eq!(chat, after_chat);
+        for _ in 0..6 {
+            let _ = chat_frame(&mut app, &ctx, size, vec![]);
+        }
+        assert!(
+            app.last_scroll_offset < before,
+            "mouse wheel did not scroll conversation upwards"
+        );
+    }
+}
+#[test]
+fn raw_tool_payloads_are_absent_from_the_chat_paint() {
+    let ctx = egui::Context::default();
+    let mut app = Assistant::default();
+    let marker = "PRIVATE_RAW_TOOL_MARKER";
+    app.transcript.push((
+        "Assistant".into(),
+        format!(
+            "MCP \u{00b7} list_devices\n{{\"raw\":\"{}\"}}",
+            marker.repeat(2000)
+        ),
+    ));
+    app.transcript
+        .push(("Assistant".into(), "Human readable answer".into()));
+    let output = chat_frame(&mut app, &ctx, egui::vec2(900.0, 600.0), vec![]);
+    fn painted_text(shape: &egui::epaint::Shape, text: &mut String) {
+        match shape {
+            egui::epaint::Shape::Text(t) => text.push_str(t.galley.text()),
+            egui::epaint::Shape::Vec(shapes) => {
+                for s in shapes {
+                    painted_text(s, text);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut text = String::new();
+    for clipped in &output.shapes {
+        painted_text(&clipped.shape, &mut text);
+    }
+    assert!(!text.contains(marker));
+    assert!(text.contains("Human readable answer"));
+    let (_, chat, content) = app.last_layout.unwrap();
+    assert!(
+        content.y <= chat.height(),
+        "raw JSON inflated chat scroll range"
+    );
+    assert!(!app.settings_open && !app.diagnostics_open);
+}
